@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NetPulse · UDP telemetry, TCP control</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M2 17h7l3-8 5 15 4-11 2 4h7' fill='none' stroke='%234aa8ff' stroke-width='3'/%3E%3C/svg%3E">
+<style>
+  :root{
+    --bg:#0d1117; --panel:#151b23; --panel2:#1b222c; --line:#2a3340;
+    --text:#e6edf3; --muted:#8b98a8; --dim:#5b6675;
+    --udp:#f0a33a; --tcp:#4aa8ff; --http:#a98bff;
+    --ok:#3ccf8e; --warn:#f0c43a; --bad:#ff5d6c;
+    --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+  header{display:flex;align-items:center;gap:24px;padding:14px 24px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;letter-spacing:.2px}
+  .brand svg{width:26px;height:26px}
+  .brand small{font-weight:400;color:var(--muted);font-size:13px}
+  .kpis{display:flex;gap:22px;margin-left:auto;font-family:var(--mono);font-size:12px;color:var(--muted)}
+  .kpis b{display:block;color:var(--text);font-size:16px;font-weight:600}
+  .conn{font-family:var(--mono);font-size:12px;padding:3px 9px;border-radius:99px;border:1px solid var(--line)}
+  .conn.live{color:var(--ok);border-color:#22553f}
+  .conn.dead{color:var(--bad);border-color:#5a2730}
+  main{padding:18px 24px 40px;display:grid;gap:18px;grid-template-columns:minmax(0,1fr) 380px}
+  @media (max-width:1100px){main{grid-template-columns:1fr}}
+  h2{font-size:12px;text-transform:uppercase;letter-spacing:1.2px;color:var(--muted);margin:0 0 10px;font-weight:600}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+
+  /* wire */
+  .wire{display:grid;grid-template-columns:110px 1fr 110px;gap:0 12px;align-items:center}
+  .node{font-family:var(--mono);font-size:12px;color:var(--muted);text-align:center;border:1px dashed var(--line);border-radius:8px;padding:10px 4px}
+  .node b{display:block;color:var(--text);font-size:13px}
+  #wire{width:100%;height:120px;display:block}
+  .wire-legend{display:flex;gap:18px;font-size:12px;color:var(--muted);margin-top:8px;flex-wrap:wrap}
+  .sw{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+
+  /* agents */
+  .agents{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(330px,1fr))}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;cursor:pointer;transition:border-color .15s}
+  .card:hover{border-color:#3a4656}
+  .card.sel{border-color:var(--tcp);box-shadow:0 0 0 1px var(--tcp) inset}
+  .card-h{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+  .card-h .name{font-weight:650;font-size:15px}
+  .card-h .addr{font-family:var(--mono);font-size:11px;color:var(--dim);margin-left:auto}
+  .pill{font-family:var(--mono);font-size:11px;padding:2px 8px;border-radius:99px;background:#20262f}
+  .pill.online{color:var(--ok)} .pill.udp-silent{color:var(--udp)} .pill.tcp-down{color:var(--tcp)} .pill.offline{color:var(--bad)}
+  .metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:10px}
+  .m{background:var(--panel2);border-radius:6px;padding:6px 8px}
+  .m span{display:block;font-size:10px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim)}
+  .m b{font-family:var(--mono);font-size:15px;font-weight:600}
+  .lanes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .lane{border-radius:6px;padding:8px 10px;font-family:var(--mono);font-size:12px;background:var(--panel2)}
+  .lane.u{border-left:3px solid var(--udp)} .lane.t{border-left:3px solid var(--tcp)}
+  .lane .lt{font-family:system-ui,sans-serif;font-size:10px;letter-spacing:.8px;text-transform:uppercase;font-weight:700;margin-bottom:3px}
+  .lane.u .lt{color:var(--udp)} .lane.t .lt{color:var(--tcp)}
+  .row{display:flex;justify-content:space-between;color:var(--muted)} .row b{color:var(--text);font-weight:500}
+  .bad{color:var(--bad)!important} .warn{color:var(--warn)!important}
+  canvas.spark{width:100%;height:38px;display:block;margin-top:10px}
+
+  /* detail */
+  .detail-h{display:flex;align-items:baseline;gap:12px;margin-bottom:6px;flex-wrap:wrap}
+  .detail-h .name{font-size:17px;font-weight:650}
+  .charts{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  @media (max-width:900px){.charts{grid-template-columns:1fr}}
+  .chart{background:var(--panel2);border-radius:8px;padding:10px}
+  .chart .ct{font-size:11px;color:var(--muted);display:flex;gap:12px;margin-bottom:4px}
+  .chart canvas{width:100%;height:140px;display:block}
+  .controls{display:flex;gap:14px;align-items:end;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+  .controls label{font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:4px}
+  select,input[type=range]{accent-color:var(--tcp)}
+  select,button{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font:inherit;font-size:13px}
+  button{cursor:pointer} button:hover{border-color:var(--tcp)}
+  .note{font-size:12px;color:var(--muted);margin-top:8px}
+
+  /* side */
+  aside{display:flex;flex-direction:column;gap:18px;min-width:0}
+  #log{font-family:var(--mono);font-size:11.5px;max-height:520px;overflow:auto;display:flex;flex-direction:column}
+  .ev{padding:4px 0;border-bottom:1px solid #1f2731;display:grid;grid-template-columns:58px 40px 1fr;gap:6px}
+  .ev .t{color:var(--dim)}
+  .ev .p{font-weight:700} .ev .p.UDP{color:var(--udp)} .ev .p.TCP{color:var(--tcp)} .ev .p.HTTP{color:var(--http)}
+  .ev .x b{color:var(--text);font-weight:600} .ev .x{color:var(--muted);word-break:break-word}
+  .ev.alert .x{color:var(--warn)} .ev.chaos .x{color:var(--bad)}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th,td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:600}
+  th.u{color:var(--udp)} th.t{color:var(--tcp)}
+  .empty{color:var(--muted);padding:30px;text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 32 32" fill="none"><path d="M2 17h7l3-8 5 15 4-11 2 4h7" stroke="#4aa8ff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    NetPulse <small>UDP telemetry · TCP control</small>
+  </div>
+  <span id="conn" class="conn dead">connecting…</span>
+  <div class="kpis">
+    <div><b id="k-agents">0</b>agents</div>
+    <div><b id="k-udp">0</b>UDP datagrams</div>
+    <div><b id="k-loss">0%</b>avg UDP loss</div>
+    <div><b id="k-rtt">–</b>avg TCP RTT</div>
+    <div><b id="k-up">0s</b>uptime</div>
+  </div>
+</header>
+
+<main>
+  <section style="display:flex;flex-direction:column;gap:18px;min-width:0">
+    <div class="panel">
+      <h2>On the wire, live</h2>
+      <div class="wire">
+        <div class="node"><b>agents</b>sendto() / send()</div>
+        <canvas id="wire"></canvas>
+        <div class="node"><b>collector</b>:9999 udp · :9998 tcp</div>
+      </div>
+      <div class="wire-legend">
+        <span><i class="sw" style="background:var(--udp)"></i>UDP datagram (no handshake, may vanish)</span>
+        <span><i class="sw" style="background:var(--bad)"></i>UDP datagram lost in transit</span>
+        <span><i class="sw" style="background:var(--tcp)"></i>TCP frame (ordered, acknowledged, retransmitted by the kernel)</span>
+      </div>
+    </div>
+
+    <div id="detail" class="panel" style="display:none"></div>
+
+    <div>
+      <h2>Agents</h2>
+      <div id="agents" class="agents"><div class="empty">Waiting for the first UDP datagram…</div></div>
+    </div>
+  </section>
+
+  <aside>
+    <div class="panel">
+      <h2>Protocol event log</h2>
+      <div id="log"></div>
+    </div>
+    <div class="panel">
+      <h2>Why two protocols?</h2>
+      <table>
+        <tr><th></th><th class="u">UDP · telemetry</th><th class="t">TCP · control</th></tr>
+        <tr><td>Setup</td><td>none, just sendto()</td><td>3-way handshake</td></tr>
+        <tr><td>Delivery</td><td>best effort; loss is measured here</td><td>guaranteed or the connection fails</td></tr>
+        <tr><td>Order</td><td>can arrive out of order</td><td>always in order</td></tr>
+        <tr><td>Boundaries</td><td>1 datagram = 1 sample</td><td>byte stream, we add 4-byte length framing</td></tr>
+        <tr><td>Liveness</td><td>inferred from silence</td><td>FIN/RST tells you</td></tr>
+        <tr><td>Used for</td><td>metrics, where a fresh sample beats a late retransmit</td><td>commands, alerts, RTT probes that must not be lost</td></tr>
+      </table>
+    </div>
+  </aside>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const C = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const COL = {udp:C('--udp'), tcp:C('--tcp'), bad:C('--bad'), ok:C('--ok'), http:C('--http'), muted:C('--muted'), line:C('--line'), text:C('--text'), dim:C('--dim')};
+let state = {agents:[], server:{}};
+let selected = localStorageGet('np-sel');
+let prev = {};          // per-agent counters from the previous snapshot (to animate deltas)
+const particles = [];
+
+function localStorageGet(k){ try{ return localStorage.getItem(k) }catch(e){ return null } }
+function localStorageSet(k,v){ try{ localStorage.setItem(k,v) }catch(e){} }
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt = (v, d=1) => v == null ? '–' : Number(v).toFixed(d);
+const fmtBytes = b => b > 1e6 ? (b/1e6).toFixed(1)+' MB' : b > 1e3 ? (b/1e3).toFixed(1)+' kB' : b+' B';
+const fmtUp = s => s < 60 ? s+'s' : s < 3600 ? Math.floor(s/60)+'m '+(s%60)+'s' : Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m';
+
+// ---------------------------------------------------------------- stream --
+function connect(){
+  const es = new EventSource('/api/stream');
+  es.addEventListener('open', () => { $('#conn').textContent = 'live · SSE over HTTP/TCP'; $('#conn').className = 'conn live'; });
+  es.addEventListener('error', () => { $('#conn').textContent = 'disconnected · retrying'; $('#conn').className = 'conn dead'; });
+  es.addEventListener('state', e => onState(JSON.parse(e.data)));
+  es.addEventListener('event', e => addEvent(JSON.parse(e.data)));
+}
+
+function onState(s){
+  state = s;
+  const ags = s.agents;
+  $('#k-agents').textContent = ags.length;
+  $('#k-udp').textContent = s.server.udp_datagrams.toLocaleString();
+  $('#k-up').textContent = fmtUp(s.server.uptime_s);
+  const losses = ags.filter(a => a.udp.expected).map(a => a.udp.loss_pct);
+  $('#k-loss').textContent = losses.length ? (losses.reduce((x,y)=>x+y,0)/losses.length).toFixed(1)+'%' : '0%';
+  const rtts = ags.map(a => a.tcp.rtt_ms).filter(v => v != null);
+  $('#k-rtt').textContent = rtts.length ? (rtts.reduce((x,y)=>x+y,0)/rtts.length).toFixed(2)+' ms' : '–';
+
+  // spawn wire particles from counter deltas
+  ags.forEach((a, i) => {
+    const p = prev[a.id];
+    if (p){
+      spawn('udp', Math.min(40, a.udp.received - p.received), i, ags.length);
+      spawn('lost', Math.min(20, Math.max(0, a.udp.lost - p.lost)), i, ags.length);
+      spawn('tcp', Math.min(10, (a.tcp.frames_in + a.tcp.frames_out) - (p.fin + p.fout)), i, ags.length);
+    }
+    prev[a.id] = {received:a.udp.received, lost:a.udp.lost, fin:a.tcp.frames_in, fout:a.tcp.frames_out};
+  });
+
+  if (!selected || !ags.find(a => a.id === selected)) selected = ags[0]?.id;
+  renderAgents(); renderDetail();
+}
+
+// ---------------------------------------------------------------- agents --
+function renderAgents(){
+  const el = $('#agents');
+  if (!state.agents.length){ el.innerHTML = '<div class="empty">Waiting for the first UDP datagram…</div>'; return; }
+  el.innerHTML = state.agents.map(a => {
+    const m = a.metrics, u = a.udp, t = a.tcp;
+    const lossCls = u.window_loss_pct > 10 ? 'bad' : u.window_loss_pct > 2 ? 'warn' : '';
+    return `<div class="card ${a.id===selected?'sel':''}" data-id="${esc(a.id)}">
+      <div class="card-h"><span class="name">${esc(a.id)}</span><span class="pill ${a.status}">${a.status}</span><span class="addr">${esc(a.udp_addr||'')}</span></div>
+      <div class="metrics">
+        <div class="m"><span>CPU</span><b class="${m.cpu>=85?'bad':''}">${fmt(m.cpu,0)}%</b></div>
+        <div class="m"><span>Mem</span><b>${fmt(m.mem,0)}%</b></div>
+        <div class="m"><span>RX kb/s</span><b>${fmt(m.rx_kbps,0)}</b></div>
+        <div class="m"><span>TX kb/s</span><b>${fmt(m.tx_kbps,0)}</b></div>
+      </div>
+      <div class="lanes">
+        <div class="lane u"><div class="lt">UDP</div>
+          <div class="row">loss now <b class="${lossCls}">${fmt(u.window_loss_pct)}%</b></div>
+          <div class="row">loss total <b>${u.lost}/${u.expected}</b></div>
+          <div class="row">reordered <b>${u.out_of_order}</b></div>
+          <div class="row">dupes <b>${u.duplicates}</b></div>
+          <div class="row">jitter <b>${fmt(u.jitter_ms,2)} ms</b></div>
+        </div>
+        <div class="lane t"><div class="lt">TCP</div>
+          <div class="row">link <b class="${t.connected?'':'bad'}">${t.connected?'established':'closed'}</b></div>
+          <div class="row">RTT <b>${t.rtt_ms==null?'–':fmt(t.rtt_ms,2)+' ms'}</b></div>
+          <div class="row">frames in <b>${t.frames_in}</b></div>
+          <div class="row">frames out <b>${t.frames_out}</b></div>
+          <div class="row">loss <b>0 (by design)</b></div>
+        </div>
+      </div>
+      <canvas class="spark" data-id="${esc(a.id)}"></canvas>
+    </div>`;
+  }).join('');
+  el.querySelectorAll('.card').forEach(c => c.onclick = () => { selected = c.dataset.id; localStorageSet('np-sel', selected); renderAgents(); renderDetail(); });
+  el.querySelectorAll('canvas.spark').forEach(cv => {
+    const a = state.agents.find(x => x.id === cv.dataset.id);
+    drawChart(cv, a.history, [{k:'cpu', c:COL.text, max:100}, {k:'loss', c:COL.udp, max:Math.max(20, ...a.history.map(h=>h.loss||0))}], {spark:true});
+  });
+}
+
+// ---------------------------------------------------------------- detail --
+let detailBuilt = null;
+function renderDetail(){
+  const a = state.agents.find(x => x.id === selected);
+  const el = $('#detail');
+  if (!a){ el.style.display = 'none'; return; }
+  el.style.display = '';
+  if (detailBuilt !== a.id){
+    detailBuilt = a.id;
+    el.innerHTML = `
+      <div class="detail-h"><span class="name">${esc(a.id)}</span><span class="pill ${a.status}" id="d-status">${a.status}</span>
+        <span style="color:var(--muted);font-size:12px" id="d-sub"></span></div>
+      <div class="charts">
+        <div class="chart"><div class="ct"><span style="color:var(--text)">● CPU %</span><span style="color:var(--http)">● Mem %</span></div><canvas id="c1"></canvas></div>
+        <div class="chart"><div class="ct"><span style="color:var(--udp)">● UDP loss % per second (axis)</span><span style="color:var(--ok)">● jitter ms (own scale)</span></div><canvas id="c2"></canvas></div>
+        <div class="chart"><div class="ct"><span style="color:var(--tcp)">● TCP RTT ms (PING→PONG)</span></div><canvas id="c3"></canvas></div>
+      </div>
+      <div class="controls">
+        <label>UDP send interval
+          <select id="ctl-int">${[50,100,200,400,500,1000,2000].map(v=>`<option value="${v}">${v} ms</option>`).join('')}</select></label>
+        <label>Simulated UDP loss: <span id="ctl-loss-v"></span>
+          <input type="range" id="ctl-loss" min="0" max="60" step="1"></label>
+        <button id="ctl-burst">Send UDP burst ×500</button>
+        <button id="ctl-alert">Send test alert (TCP)</button>
+      </div>
+      <div class="note">Every control here is a command sent over the agent's TCP connection. Watch the log: each one comes back as an ACK with its round-trip time. UDP has no ACKs, so the only way to know a datagram arrived is to count sequence numbers at the receiver.</div>`;
+    $('#ctl-int').value = a.interval_ms || 500;
+    $('#ctl-int').onchange = e => cmd('set_interval', +e.target.value);
+    const lr = $('#ctl-loss'); lr.value = Math.round((a.sim_loss||0)*100); $('#ctl-loss-v').textContent = lr.value+'%';
+    lr.oninput = () => $('#ctl-loss-v').textContent = lr.value+'%';
+    lr.onchange = () => cmd('set_loss', lr.value/100);
+    $('#ctl-burst').onclick = () => cmd('burst', 500);
+    $('#ctl-alert').onclick = () => cmd('alert_test', null);
+  }
+  $('#d-status').className = 'pill '+a.status; $('#d-status').textContent = a.status;
+  $('#d-sub').textContent = `host ${a.host} · udp ${a.udp_addr||'–'} · tcp ${a.tcp_peer||'–'} · ${a.interval_ms||'?'} ms interval · ${fmtBytes(a.udp.bytes)} UDP / ${fmtBytes(a.tcp.bytes)} TCP`;
+  const h = a.history;
+  drawChart($('#c1'), h, [{k:'cpu', c:COL.text, max:100}, {k:'mem', c:COL.http, max:100}], {unit:'%', fixedMax:100});
+  drawChart($('#c2'), h, [{k:'loss', c:COL.udp}, {k:'jitter', c:COL.ok}], {});
+  drawChart($('#c3'), h, [{k:'rtt', c:COL.tcp}], {unit:' ms'});
+}
+
+async function cmd(c, value){
+  try{
+    const r = await fetch('/api/command', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({agent:selected, cmd:c, value})});
+    const j = await r.json();
+    if (!j.ok) addEvent({ts:Date.now()/1000, kind:'error', text:j.error, proto:'HTTP', agent:selected});
+  }catch(e){ addEvent({ts:Date.now()/1000, kind:'error', text:String(e), proto:'HTTP'}); }
+}
+
+// ---------------------------------------------------------------- charts --
+function setupCanvas(cv){
+  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  if (cv.width !== Math.round(r.width*dpr) || cv.height !== Math.round(r.height*dpr)){ cv.width = Math.round(r.width*dpr); cv.height = Math.round(r.height*dpr); }
+  const ctx = cv.getContext('2d'); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,r.width,r.height);
+  return [ctx, r.width, r.height];
+}
+function drawChart(cv, hist, series, opt){
+  if (!cv) return;
+  const [ctx, W, H] = setupCanvas(cv);
+  const padL = opt.spark ? 0 : 34, padB = opt.spark ? 0 : 4, padT = 4;
+  const N = 120, w = W - padL, h = H - padB - padT;
+  // each series gets its own scale so a jitter spike can't flatten the loss line;
+  // the axis labels belong to the first series
+  series.forEach(s => { if (!s.max) s.max = opt.fixedMax || niceMax(Math.max(0, ...hist.map(p => p[s.k] ?? 0))); });
+  const max = series[0].max;
+  if (!opt.spark){
+    ctx.strokeStyle = COL.line; ctx.fillStyle = COL.dim; ctx.font = '10px ui-monospace,monospace'; ctx.lineWidth = 1;
+    for (let i=0;i<=2;i++){ const y = padT + h - h*i/2; ctx.beginPath(); ctx.moveTo(padL,y+.5); ctx.lineTo(W,y+.5); ctx.stroke(); ctx.fillText(fmtTick(max*i/2), 0, y+3); }
+  }
+  series.forEach(s => {
+    const smax = s.max || max || 1;
+    ctx.strokeStyle = s.c; ctx.lineWidth = opt.spark ? 1.3 : 1.7; ctx.beginPath();
+    let started = false;
+    hist.forEach((p, i) => {
+      const v = p[s.k]; if (v == null){ started = false; return; }
+      const x = padL + w * (i + (N - hist.length)) / (N - 1), y = padT + h - h * Math.min(1, v / smax);
+      started ? ctx.lineTo(x, y) : ctx.moveTo(x, y); started = true;
+    });
+    ctx.stroke();
+  });
+}
+const niceMax = v => { if (v <= 0) return 1; const e = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1,2,2.5,5,10]) if (m*e >= v) return m*e; return 10*e; };
+const fmtTick = v => v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(0) : v.toFixed(v ? 1 : 0);
+
+// ------------------------------------------------------------------ wire --
+function spawn(kind, n, lane, lanes){
+  for (let i=0; i<n; i++){
+    particles.push({kind, lane, lanes, t: -Math.random()*0.9, speed: kind==='tcp' ? 0.7 : 0.9 + Math.random()*0.5,
+                    dieAt: kind==='lost' ? 0.35 + Math.random()*0.4 : 2, back: kind==='tcp' && Math.random() < 0.5});
+  }
+  if (particles.length > 600) particles.splice(0, particles.length - 600);
+}
+let lastFrame = performance.now();
+function animate(now){
+  const dt = Math.min(0.05, (now - lastFrame)/1000); lastFrame = now;
+  const cv = $('#wire'); const [ctx, W, H] = setupCanvas(cv);
+  const lanes = Math.max(1, state.agents.length);
+  // lanes
+  ctx.strokeStyle = COL.line; ctx.setLineDash([3,5]); ctx.lineWidth = 1;
+  for (let i=0;i<lanes;i++){ const y = laneY(i, lanes, H); ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+  ctx.setLineDash([]);
+  ctx.fillStyle = COL.dim; ctx.font = '10px ui-monospace,monospace';
+  state.agents.forEach((a,i) => ctx.fillText(a.id, 4, laneY(i, lanes, H) - 4));
+  for (let i = particles.length - 1; i >= 0; i--){
+    const p = particles[i]; p.t += dt * p.speed;
+    if (p.t < 0) continue;
+    const y = laneY(p.lane, lanes, H) + (p.kind==='tcp' ? 6 : 0);
+    if (p.kind === 'lost' && p.t > p.dieAt){
+      const f = (p.t - p.dieAt) * 3; if (f > 1){ particles.splice(i,1); continue; }
+      const x = W * p.dieAt; ctx.strokeStyle = COL.bad; ctx.globalAlpha = 1 - f; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x-4,y-4); ctx.lineTo(x+4,y+4); ctx.moveTo(x+4,y-4); ctx.lineTo(x-4,y+4); ctx.stroke(); ctx.globalAlpha = 1;
+      continue;
+    }
+    if (p.t > 1){ particles.splice(i,1); continue; }
+    const x = W * (p.back ? 1 - p.t : p.t);
+    ctx.fillStyle = p.kind === 'tcp' ? COL.tcp : p.kind === 'lost' ? COL.bad : COL.udp;
+    if (p.kind === 'tcp'){ ctx.fillRect(x-4, y-2.5, 8, 5); }
+    else { ctx.beginPath(); ctx.arc(x, y, 2.6, 0, 7); ctx.fill(); }
+  }
+  requestAnimationFrame(animate);
+}
+const laneY = (i, n, H) => (H / (n + 1)) * (i + 1);
+
+// ------------------------------------------------------------------- log --
+function addEvent(ev){
+  const el = $('#log');
+  const d = new Date(ev.ts*1000).toTimeString().slice(0,8);
+  const row = document.createElement('div');
+  row.className = 'ev ' + (ev.kind||'');
+  row.innerHTML = `<span class="t">${d}</span><span class="p ${esc(ev.proto||'')}">${esc(ev.proto||'--')}</span><span class="x">${ev.agent?`<b>${esc(ev.agent)}</b> `:''}${esc(ev.text)}</span>`;
+  el.prepend(row);
+  while (el.children.length > 250) el.lastChild.remove();
+}
+
+window.addEventListener('resize', () => { renderAgents(); renderDetail(); });
+connect();
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
