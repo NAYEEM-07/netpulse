@@ -25,7 +25,7 @@ It is also built to teach. The dashboard's live "wire" view, event log and compa
 Requires Python 3.8+. No dependencies (it uses `psutil` for metrics if it's installed, and reads Linux `/proc` otherwise).
 
 ```bash
-git clone https://github.com/<your-username>/netpulse.git
+git clone https://github.com/<NAYEEM-07>/netpulse.git
 cd netpulse
 python demo.py
 ```
@@ -166,7 +166,7 @@ This project was built with an AI coding agent (Claude, in an agentic session th
   * A test expected 50% loss in a window. The agent worked out that the last packet in that window was never sent, so the receiver couldn't know it existed and 4/9 was correct. It fixed the test, not the code. This is a real property of sequence-number loss detection.
   * Log lines from different threads were interleaving, so `print()` was replaced with one `write()` per line.
   * The loss chart was flattened by jitter spikes after a burst, so each chart series got its own scale.
-* **What I did myself.** Read and understood every module, ran the demo on my own machine and on [add your LAN setup], and [add your own changes or experiments here].
+* **What I did myself.** Read and understood every module, ran the demo on my own Windows laptop, and tested the loss slider and burst button, and watched the UDP outage in the event log.
 
 ---
 
